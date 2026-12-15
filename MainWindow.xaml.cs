@@ -1,9 +1,11 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using MajHelper.Data;
 using MajHelper.Models;
@@ -15,12 +17,27 @@ public partial class MainWindow : Window
 {
     private static readonly KeyGestureConverter GestureConverter = new();
 
+    private const int WmHotkey = 0x0312;
+    private const int HotkeyIdPin = 0x4D01;
+    private const int HotkeyIdVisibility = 0x4D02;
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
     private readonly ObservableCollection<Article> _visible = new();
     private readonly ObservableCollection<Article> _case = new();
     private readonly DispatcherTimer _timer;
     private readonly DispatcherTimer _autoTimer;
+    private readonly DispatcherTimer _searchTimer;
     private readonly ForumClient _forum = new();
     private readonly RemoteCatalogClient _remote = new();
+
+    private HwndSource _hwndSource;
+    private bool _pinHotkeyRegistered;
+    private bool _visibilityHotkeyRegistered;
 
     private List<Article> _all = new();
     private AppSettings _settings;
@@ -32,7 +49,9 @@ public partial class MainWindow : Window
     private bool _ready;
     private bool _favoritesMode;
     private bool _updating;
+    private bool _buildingSections;
     private string _category = "Кодексы";
+    private string _codexSection = "";
 
     private Article _detailArticle;
     private string _capturing;
@@ -62,6 +81,17 @@ public partial class MainWindow : Window
         };
         _autoTimer.Start();
 
+        _searchTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(160) };
+        _searchTimer.Tick += (_, _) =>
+        {
+            _searchTimer.Stop();
+            if (_ready) Rebuild();
+        };
+
+        LawyerNameText.Text = string.IsNullOrWhiteSpace(_settings.LawyerName) ? "Адвокат" : _settings.LawyerName;
+        BuildSectionBar();
+        UpdateHotkeyTooltips();
+
         _ready = true;
         CodesButton.IsChecked = true;
         SearchHotkeyBadge.Text = _settings.HotkeySearch;
@@ -75,16 +105,119 @@ public partial class MainWindow : Window
         };
     }
 
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        _hwndSource = (HwndSource)PresentationSource.FromVisual(this);
+        _hwndSource?.AddHook(WndProc);
+        RegisterGlobalHotkeys();
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _hwndSource?.RemoveHook(WndProc);
+        UnregisterGlobalHotkeys();
+        base.OnClosed(e);
+    }
+
     // ---------- Data ----------
 
     private void LoadData()
     {
         var seed = ArticleRepository.CreateAll();
         var cached = SettingsService.LoadCache();
-        _all = seed.Concat(cached).ToList();
+
+        // Кэш общего каталога заменяет демонстрационный набор; памятки остаются офлайн.
+        _all = cached.Count > 0 ? MergeCatalog(cached, seed) : seed;
+
+        PrepareArticles(_all);
 
         var favs = new HashSet<string>(_settings.Favorites);
         foreach (var a in _all) a.IsFavorite = favs.Contains(a.Key);
+    }
+
+    private static List<Article> MergeCatalog(IEnumerable<Article> catalog, IEnumerable<Article> seed)
+    {
+        var result = catalog.ToList();
+        var keys = new HashSet<string>(result.Select(a => a.Key));
+        foreach (var item in seed.Where(a => a.Category == "Памятки"))
+            if (keys.Add(item.Key)) result.Add(item);
+        return result;
+    }
+
+    /// <summary>Готовит заголовки и краткие описания; чинит повторы названий тем форума.</summary>
+    private static void PrepareArticles(IList<Article> items)
+    {
+        var generic = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var group in items.GroupBy(a => a.SourceUrl ?? ""))
+        {
+            var total = group.Count();
+            if (total < 6) continue;
+
+            foreach (var titleGroup in group.GroupBy(a => (a.Title ?? "").Trim(), StringComparer.OrdinalIgnoreCase))
+            {
+                if (titleGroup.Key.Length == 0) continue;
+                if (titleGroup.Count() >= Math.Max(3, total * 0.3)) generic.Add(titleGroup.Key);
+            }
+        }
+
+        foreach (var article in items)
+            article.ApplyDisplayMetadata(generic);
+    }
+
+    // ---------- Codex sections ----------
+
+    private static readonly string[] CodexOrder = { "УК", "ПК", "АК", "ДК", "КД" };
+
+    private void BuildSectionBar()
+    {
+        if (SectionBar == null) return;
+
+        _buildingSections = true;
+        SectionBar.Children.Clear();
+
+        var codex = _all.Where(a => a.Category == "Кодексы").ToList();
+        var codes = codex.GroupBy(a => a.Code)
+            .OrderBy(g => Array.IndexOf(CodexOrder, g.Key) is var i && i >= 0 ? i : 99)
+            .ThenBy(g => g.Key)
+            .ToList();
+
+        if (_codexSection.Length > 0 && !codes.Any(g => g.Key == _codexSection))
+            _codexSection = "";
+
+        AddSectionChip("", $"ВСЕ · {codex.Count}", _codexSection.Length == 0);
+        foreach (var group in codes)
+            AddSectionChip(group.Key, $"{group.Key} · {group.Count()}", _codexSection == group.Key);
+
+        _buildingSections = false;
+    }
+
+    private void AddSectionChip(string code, string text, bool isChecked)
+    {
+        var chip = new RadioButton
+        {
+            Style = (Style)FindResource("ChipRadio"),
+            Content = text,
+            Tag = code,
+            GroupName = "codexSection",
+            IsChecked = isChecked,
+        };
+        chip.Checked += (_, _) =>
+        {
+            if (_buildingSections) return;
+            _codexSection = (string)chip.Tag ?? "";
+            if (_ready) Rebuild();
+        };
+        SectionBar.Children.Add(chip);
+    }
+
+    private void RefreshSectionBarVisibility()
+    {
+        var show = !_favoritesMode
+                   && string.IsNullOrWhiteSpace(SearchBox.Text)
+                   && _category == "Кодексы";
+        SectionBar.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // ---------- Search / categories ----------
@@ -102,7 +235,10 @@ public partial class MainWindow : Window
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {
         SearchPlaceholder.Visibility = string.IsNullOrEmpty(SearchBox.Text) ? Visibility.Visible : Visibility.Collapsed;
-        if (_ready) Rebuild();
+        if (!_ready) return;
+
+        _searchTimer.Stop();
+        _searchTimer.Start();
     }
 
     private void SearchBox_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
@@ -126,8 +262,14 @@ public partial class MainWindow : Window
         else
         {
             source = source.Where(a => a.Category == _category);
-            CategoryTitle.Text = _category.ToUpperInvariant();
+            if (_category == "Кодексы" && _codexSection.Length > 0)
+                source = source.Where(a => a.Code == _codexSection);
+            CategoryTitle.Text = _codexSection.Length > 0 && _category == "Кодексы"
+                ? $"{_category.ToUpperInvariant()} · {_codexSection}"
+                : _category.ToUpperInvariant();
         }
+
+        RefreshSectionBarVisibility();
 
         _visible.Clear();
         foreach (var article in source) _visible.Add(article);
@@ -138,10 +280,12 @@ public partial class MainWindow : Window
 
     private static bool Matches(Article a, string query)
         => a.Number.Contains(query, StringComparison.OrdinalIgnoreCase)
+           || a.DisplayTitle.Contains(query, StringComparison.OrdinalIgnoreCase)
            || a.Title.Contains(query, StringComparison.OrdinalIgnoreCase)
            || a.Code.Contains(query, StringComparison.OrdinalIgnoreCase)
            || a.Penalty.Contains(query, StringComparison.OrdinalIgnoreCase)
-           || a.Category.Contains(query, StringComparison.OrdinalIgnoreCase);
+           || a.Category.Contains(query, StringComparison.OrdinalIgnoreCase)
+           || a.Body.Contains(query, StringComparison.OrdinalIgnoreCase);
 
     // ---------- Articles / favorites / case ----------
 
@@ -207,7 +351,7 @@ public partial class MainWindow : Window
 
         if (_case.Count == 0)
         {
-            CaseSummary.Text = "—";
+            CaseSummary.Text = "0 ст.";
             return;
         }
 
@@ -223,7 +367,10 @@ public partial class MainWindow : Window
 
         var sb = new StringBuilder();
         foreach (var a in _case)
-            sb.AppendLine($"{a.Code} {a.Number} — {a.Title} ({a.Penalty})");
+        {
+            var penalty = Article.IsMeaningfulPenalty(a.Penalty) ? $" ({a.Penalty})" : "";
+            sb.AppendLine($"{a.Code} {a.Number} — {a.DisplayTitle}{penalty}");
+        }
 
         try
         {
@@ -254,12 +401,22 @@ public partial class MainWindow : Window
         DetailBadge.Background = a.CodeBrush;
         DetailBadgeText.Text = a.Code;
         DetailNumber.Text = a.Number;
-        DetailTitle.Text = a.Title;
-        DetailMeta.Text = $"{a.Category}  ·  {a.Penalty}" + (a.Origin == "forum" ? "  ·  форум" : "");
-        DetailBody.Text = string.IsNullOrWhiteSpace(a.Body) ? "Текст статьи не загружен." : a.Body;
+        DetailTitle.Text = a.DisplayTitle;
+        DetailMeta.Text = a.MetaLine + (a.Origin == "forum" ? "  ·  форум" : "");
+        DetailBody.Text = string.IsNullOrWhiteSpace(a.Body) ? "Текст статьи не загружен." : ApplyLawyerName(a.Body);
         DetailSourceButton.Visibility = string.IsNullOrEmpty(a.SourceUrl) ? Visibility.Collapsed : Visibility.Visible;
         UpdateDetailButtons();
         DetailOverlay.Visibility = Visibility.Visible;
+    }
+
+    private string ApplyLawyerName(string text)
+    {
+        var name = (_settings.LawyerName ?? "").Trim();
+        if (name.Length == 0) return text;
+        return text
+            .Replace("[Имя Фамилия]", name)
+            .Replace("[Имя] [Фамилия]", name)
+            .Replace("[Имя и Фамилия]", name);
     }
 
     private void UpdateDetailButtons()
@@ -370,7 +527,9 @@ public partial class MainWindow : Window
                     a.IsInCase = caseKeys.Contains(a.Key);
                 }
 
-                _all = fresh.Concat(fetched).ToList();
+                _all = MergeCatalog(fetched, fresh);
+                PrepareArticles(_all);
+                BuildSectionBar();
 
                 _case.Clear();
                 foreach (var key in caseKeys)
@@ -423,6 +582,7 @@ public partial class MainWindow : Window
         DataPathText.Text = SettingsService.DataDir;
         AutoUpdateCheck.IsChecked = _editSettings.AutoUpdate;
         RemoteUrlBox.Text = _editSettings.RemoteUrl ?? "";
+        LawyerNameBox.Text = _editSettings.LawyerName ?? "";
         SourcesBox.Text = string.Join(Environment.NewLine, _editSettings.Sources);
         UpdateHotkeyButtons();
         SettingsOverlay.Visibility = Visibility.Visible;
@@ -436,6 +596,8 @@ public partial class MainWindow : Window
 
         _editSettings.AutoUpdate = AutoUpdateCheck.IsChecked == true;
         _editSettings.RemoteUrl = RemoteUrlBox.Text.Trim();
+        var lawyerName = LawyerNameBox.Text.Trim();
+        _editSettings.LawyerName = lawyerName.Length > 0 ? lawyerName : "Tommy Harlow";
         var sources = SourcesBox.Text
             .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .ToList();
@@ -444,6 +606,9 @@ public partial class MainWindow : Window
         _settings = _editSettings;
         SettingsService.Save(_settings);
         SearchHotkeyBadge.Text = _settings.HotkeySearch;
+        LawyerNameText.Text = _settings.LawyerName;
+        UpdateHotkeyTooltips();
+        RegisterGlobalHotkeys();
         SettingsOverlay.Visibility = Visibility.Collapsed;
     }
 
@@ -454,6 +619,8 @@ public partial class MainWindow : Window
         _editSettings.HotkeyRefresh = def.HotkeyRefresh;
         _editSettings.HotkeyCopy = def.HotkeyCopy;
         _editSettings.HotkeyTimer = def.HotkeyTimer;
+        _editSettings.HotkeyPin = def.HotkeyPin;
+        _editSettings.HotkeyVisibility = def.HotkeyVisibility;
         _capturing = null;
         UpdateHotkeyButtons();
     }
@@ -464,6 +631,14 @@ public partial class MainWindow : Window
         HotkeyRefreshBtn.Content = _editSettings.HotkeyRefresh;
         HotkeyCopyBtn.Content = _editSettings.HotkeyCopy;
         HotkeyTimerBtn.Content = _editSettings.HotkeyTimer;
+        HotkeyPinBtn.Content = _editSettings.HotkeyPin;
+        HotkeyVisibilityBtn.Content = _editSettings.HotkeyVisibility;
+    }
+
+    private void UpdateHotkeyTooltips()
+    {
+        PinToggle.ToolTip = $"Закрепить поверх окон ({_settings.HotkeyPin})";
+        MinimizeButton.ToolTip = $"Свернуть ({_settings.HotkeyVisibility} — скрыть / показать)";
     }
 
     private void HotkeyButton_Click(object sender, RoutedEventArgs e)
@@ -500,6 +675,8 @@ public partial class MainWindow : Window
             case "refresh": _editSettings.HotkeyRefresh = gesture; break;
             case "copy": _editSettings.HotkeyCopy = gesture; break;
             case "timer": _editSettings.HotkeyTimer = gesture; break;
+            case "pin": _editSettings.HotkeyPin = gesture; break;
+            case "visibility": _editSettings.HotkeyVisibility = gesture; break;
         }
 
         _capturing = null;
@@ -597,7 +774,17 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (MatchesGesture(e, _settings.HotkeySearch))
+        if (MatchesGesture(e, _settings.HotkeyVisibility))
+        {
+            e.Handled = true;
+            ToggleVisibility();
+        }
+        else if (MatchesGesture(e, _settings.HotkeyPin))
+        {
+            e.Handled = true;
+            TogglePin();
+        }
+        else if (MatchesGesture(e, _settings.HotkeySearch))
         {
             SearchBox.Focus();
             SearchBox.SelectAll();
@@ -620,9 +807,105 @@ public partial class MainWindow : Window
         }
     }
 
+    // ---------- Global hotkeys / pin / visibility ----------
+
+    private void RegisterGlobalHotkeys()
+    {
+        UnregisterGlobalHotkeys();
+        if (_hwndSource == null) return;
+
+        _pinHotkeyRegistered = TryRegister(_settings.HotkeyPin, HotkeyIdPin);
+        _visibilityHotkeyRegistered = TryRegister(_settings.HotkeyVisibility, HotkeyIdVisibility);
+    }
+
+    private bool TryRegister(string gesture, int id)
+    {
+        if (!TryParseGesture(gesture, out var mods, out var vk)) return false;
+        try
+        {
+            return RegisterHotKey(_hwndSource.Handle, id, mods, vk);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private void UnregisterGlobalHotkeys()
+    {
+        if (_hwndSource == null) return;
+        if (_pinHotkeyRegistered) UnregisterHotKey(_hwndSource.Handle, HotkeyIdPin);
+        if (_visibilityHotkeyRegistered) UnregisterHotKey(_hwndSource.Handle, HotkeyIdVisibility);
+        _pinHotkeyRegistered = false;
+        _visibilityHotkeyRegistered = false;
+    }
+
+    private static bool TryParseGesture(string gesture, out uint modifiers, out uint virtualKey)
+    {
+        modifiers = 0;
+        virtualKey = 0;
+        if (string.IsNullOrWhiteSpace(gesture)) return false;
+
+        try
+        {
+            if (GestureConverter.ConvertFromString(gesture) is not KeyGesture keyGesture) return false;
+            if (keyGesture.Modifiers.HasFlag(ModifierKeys.Control)) modifiers |= 0x0002;
+            if (keyGesture.Modifiers.HasFlag(ModifierKeys.Alt)) modifiers |= 0x0001;
+            if (keyGesture.Modifiers.HasFlag(ModifierKeys.Shift)) modifiers |= 0x0004;
+            if (keyGesture.Modifiers.HasFlag(ModifierKeys.Windows)) modifiers |= 0x0008;
+
+            var key = keyGesture.Key;
+            virtualKey = (uint)KeyInterop.VirtualKeyFromKey(key);
+            return virtualKey != 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == WmHotkey)
+        {
+            if (_capturing != null || SettingsOverlay.Visibility == Visibility.Visible)
+                return IntPtr.Zero;
+
+            switch (wParam.ToInt32())
+            {
+                case HotkeyIdPin:
+                    TogglePin();
+                    handled = true;
+                    break;
+                case HotkeyIdVisibility:
+                    ToggleVisibility();
+                    handled = true;
+                    break;
+            }
+        }
+        return IntPtr.Zero;
+    }
+
+    private void TogglePin() => PinToggle.IsChecked = PinToggle.IsChecked != true;
+
+    private void ToggleVisibility()
+    {
+        if (IsVisible)
+        {
+            // Если глобальная клавиша не зарегистрирована, окно можно потерять: сворачиваем.
+            if (_visibilityHotkeyRegistered) Hide();
+            else WindowState = WindowState.Minimized;
+            return;
+        }
+
+        Show();
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
+    }
+
     private void PinToggle_Changed(object sender, RoutedEventArgs e)
     {
-        if (IsLoaded) Topmost = PinToggle.IsChecked == true;
+        Topmost = PinToggle.IsChecked == true;
     }
 
     private void TopBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)

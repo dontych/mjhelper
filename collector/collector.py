@@ -259,6 +259,23 @@ def code_for(category: str, title: str) -> str:
     return "УСТ"
 
 
+def derive_title(body: str) -> str:
+    """Короткий человеческий заголовок из текста статьи (без 'Статья 1.2')."""
+    text = body or ""
+    text = re.sub(r"^\s*(?:Статья\s+\d+(?:\.\d+)*|\d+(?:\.\d+)+)[.:]?\s*", "", text, flags=re.I)
+    text = text.replace("\r", "").replace("\n", " ")
+    text = re.sub(r"\s+", " ", text).strip()
+    if not text:
+        return ""
+    first = re.split(r"(?<=[.!?])\s+", text, maxsplit=1)[0].strip().rstrip(".;:,")
+    if not first:
+        return ""
+    if len(first) > 96:
+        cut = first[:96].rsplit(" ", 1)[0].rstrip(" ,;:.")
+        return cut + "…"
+    return first
+
+
 def split_into_articles(text: str, thread_title: str) -> list[tuple[str, str, str]]:
     items = []
     lines = [line.strip() for line in text.split("\n")]
@@ -273,8 +290,14 @@ def split_into_articles(text: str, thread_title: str) -> list[tuple[str, str, st
             return
         body = "\n".join(cur_body).strip()
         title = cur_title
+        derived = derive_title(body)
+
+        # Не повторяем название темы форума и не оставляем слишком длинный заголовок.
+        if (not title or len(title) > 90 or title == thread_title) and len(derived) >= 8:
+            title = derived
         if not title or len(title) > 100:
             title = f"{trim_to(thread_title, 70)} — п. {cur_number}"
+
         items.append((cur_number, title, body))
         cur_number = None
         cur_title = None
@@ -294,7 +317,8 @@ def split_into_articles(text: str, thread_title: str) -> list[tuple[str, str, st
                 cur_title = heading
                 pending_heading = None
             else:
-                cur_title = pending_heading or thread_title
+                # Длинный заголовок — не название статьи: возьмём его из текста при flush().
+                cur_title = thread_title
                 pending_heading = None
             cur_body.append(line)
             continue
@@ -306,7 +330,7 @@ def split_into_articles(text: str, thread_title: str) -> list[tuple[str, str, st
 
     flush()
     if not items:
-        items.append(("1", trim_to(thread_title, 90), text))
+        items.append(("1", derive_title(text) or trim_to(thread_title, 90), text))
     return items
 
 

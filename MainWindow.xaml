@@ -73,7 +73,7 @@
                         <ComboBoxItem Content="Memphis"/>
                     </ComboBox>
                     <ToggleButton x:Name="PinToggle" Style="{StaticResource PinToggle}" Content="Pin" Margin="8,0,0,0"
-                                  Checked="PinToggle_Changed" Unchecked="PinToggle_Changed" ToolTip="Поверх всех окон"/>
+                                  Checked="PinToggle_Changed" Unchecked="PinToggle_Changed" ToolTip="Закрепить поверх окон (Ctrl+P)"/>
                     <Button x:Name="MinimizeButton" Content="—" Style="{StaticResource SquareBtn}" Width="32" Height="32"
                             FontSize="11" Foreground="{StaticResource MutedBrush}" Margin="8,0,0,0"
                             Click="Minimize_Click" ToolTip="Свернуть"/>
@@ -98,33 +98,64 @@
             <!-- LEFT SIDEBAR -->
             <Border Grid.Column="0" Background="{StaticResource PanelBrush}"
                     BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,1,0">
-                <StackPanel Margin="0,14,0,0">
-                    <TextBlock Text="КАТЕГОРИИ" FontFamily="{StaticResource Mono}" FontSize="10" FontWeight="SemiBold"
-                               Foreground="{StaticResource MutedBrush}" Margin="16,0,0,8"/>
-                    <RadioButton x:Name="ConstitutionButton" Content="Конституция" Tag="Конституция" GroupName="cat"
-                                 Style="{StaticResource SideRadio}" Checked="Category_Checked"/>
-                    <RadioButton x:Name="CodesButton" Content="Кодексы" Tag="Кодексы" GroupName="cat"
-                                 Style="{StaticResource SideRadio}" Checked="Category_Checked"/>
-                    <RadioButton x:Name="LawsButton" Content="Законы" Tag="Законы" GroupName="cat"
-                                 Style="{StaticResource SideRadio}" Checked="Category_Checked"/>
-                    <RadioButton x:Name="PamButton" Content="Памятки" Tag="Памятки" GroupName="cat"
-                                 Style="{StaticResource SideRadio}" Checked="Category_Checked"/>
-                    <RadioButton x:Name="UstavButton" Content="Уставы и регламенты" Tag="Уставы и регламенты" GroupName="cat"
-                                 Style="{StaticResource SideRadio}" Checked="Category_Checked"/>
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
 
-                    <Border Height="1" Background="{StaticResource BorderBrush}" Margin="16,14,16,12"/>
+                    <StackPanel Grid.Row="0" Margin="0,14,0,0">
+                        <TextBlock Text="КАТЕГОРИИ" FontFamily="{StaticResource Mono}" FontSize="10" FontWeight="SemiBold"
+                                   Foreground="{StaticResource MutedBrush}" Margin="16,0,0,8"/>
+                        <RadioButton x:Name="ConstitutionButton" Content="Конституция" Tag="Конституция" GroupName="cat"
+                                     Style="{StaticResource SideRadio}" Checked="Category_Checked"/>
+                        <RadioButton x:Name="CodesButton" Content="Кодексы" Tag="Кодексы" GroupName="cat"
+                                     Style="{StaticResource SideRadio}" Checked="Category_Checked"/>
+                        <RadioButton x:Name="LawsButton" Content="Законы" Tag="Законы" GroupName="cat"
+                                     Style="{StaticResource SideRadio}" Checked="Category_Checked"/>
+                        <RadioButton x:Name="PamButton" Content="Памятки" Tag="Памятки" GroupName="cat"
+                                     Style="{StaticResource SideRadio}" Checked="Category_Checked"/>
+                        <RadioButton x:Name="UstavButton" Content="Уставы и регламенты" Tag="Уставы и регламенты" GroupName="cat"
+                                     Style="{StaticResource SideRadio}" Checked="Category_Checked"/>
 
-                    <TextBlock Text="ИЗБРАННОЕ" FontFamily="{StaticResource Mono}" FontSize="10" FontWeight="SemiBold"
-                               Foreground="{StaticResource MutedBrush}" Margin="16,0,0,8"/>
-                    <RadioButton x:Name="FavButton" Content="★  Избранные статьи" Tag="FAV" GroupName="cat"
-                                 Style="{StaticResource SideRadio}" Checked="Category_Checked"/>
-                </StackPanel>
+                        <Border Height="1" Background="{StaticResource BorderBrush}" Margin="16,14,16,12"/>
+
+                        <TextBlock Text="ИЗБРАННОЕ" FontFamily="{StaticResource Mono}" FontSize="10" FontWeight="SemiBold"
+                                   Foreground="{StaticResource MutedBrush}" Margin="16,0,0,8"/>
+                        <RadioButton x:Name="FavButton" Content="★  Избранные статьи" Tag="FAV" GroupName="cat"
+                                     Style="{StaticResource SideRadio}" Checked="Category_Checked"/>
+                    </StackPanel>
+
+                    <!-- Lawyer profile -->
+                    <Border Grid.Row="1" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0"
+                            Padding="16,13,16,15">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Width="30" Height="30" Background="#2A1620"
+                                    BorderBrush="{StaticResource AccentBrush}" BorderThickness="1" VerticalAlignment="Center">
+                                <TextBlock Text="А" FontFamily="{StaticResource Mono}" FontSize="12" FontWeight="Bold"
+                                           Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center"
+                                           VerticalAlignment="Center"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
+                                <TextBlock x:Name="LawyerNameText" Text="Tommy Harlow" FontSize="12.5" FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextBrush}" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock Text="ГОСУДАРСТВЕННЫЙ АДВОКАТ" FontFamily="{StaticResource Mono}" FontSize="8.5"
+                                           Foreground="{StaticResource MutedBrush}" Margin="0,3,0,0"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </Grid>
             </Border>
 
             <!-- CENTER COLUMN -->
             <Grid Grid.Column="1" Background="{StaticResource BgBrush}">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="38"/>
+                    <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
 
@@ -145,88 +176,97 @@
                     </Grid>
                 </Border>
 
-                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <ItemsControl x:Name="ArticlesList">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" Height="64" Padding="14,0,12,0">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                        </Grid.ColumnDefinitions>
+                <!-- Codex sections: УК / ПК / АК / ДК / КД -->
+                <WrapPanel x:Name="SectionBar" Grid.Row="1" Orientation="Horizontal" Margin="14,10,14,8"
+                           Visibility="Collapsed"/>
 
-                                        <Border Grid.Column="0" Width="36" Height="20" Background="{Binding CodeBrush}" VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding Code}" FontFamily="{StaticResource Mono}" FontSize="10"
-                                                       FontWeight="Bold" Foreground="#0E0F12"
-                                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                        </Border>
+                <ListBox x:Name="ArticlesList" Grid.Row="2" Background="Transparent" BorderThickness="0"
+                         ItemContainerStyle="{StaticResource ArticleItemStyle}"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.CanContentScroll="True"
+                         VirtualizingPanel.IsVirtualizing="True"
+                         VirtualizingPanel.VirtualizationMode="Recycling"
+                         VirtualizingPanel.ScrollUnit="Pixel">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Border Height="66" Padding="14,0,12,0">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
 
-                                        <TextBlock Grid.Column="1" Text="{Binding Number}" FontFamily="{StaticResource Mono}"
-                                                   FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}"
-                                                   Margin="12,0,0,0" MinWidth="64" VerticalAlignment="Center"/>
+                                    <Border Grid.Column="0" Width="36" Height="20" Background="{Binding CodeBrush}" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Code}" FontFamily="{StaticResource Mono}" FontSize="10"
+                                                   FontWeight="Bold" Foreground="#0E0F12"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
 
-                                        <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="4,0,12,0">
-                                            <TextBlock Text="{Binding Title}" FontSize="13" Foreground="{StaticResource TextBrush}"
-                                                       TextTrimming="CharacterEllipsis"/>
-                                            <TextBlock Text="{Binding Penalty}" FontFamily="{StaticResource Mono}" FontSize="10.5"
-                                                       Foreground="{StaticResource MutedBrush}" Margin="0,4,0,0"
-                                                       TextTrimming="CharacterEllipsis"/>
-                                        </StackPanel>
+                                    <TextBlock Grid.Column="1" Text="{Binding Number}" FontFamily="{StaticResource Mono}"
+                                               FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}"
+                                               Margin="12,0,0,0" MinWidth="64" VerticalAlignment="Center"/>
 
-                                        <Button Grid.Column="3" Click="ToggleFavorite_Click" VerticalAlignment="Center" Margin="0,0,6,0"
-                                                Height="28" Padding="9,0" ToolTip="Добавить в избранное">
-                                            <Button.Style>
-                                                <Style TargetType="Button" BasedOn="{StaticResource FlatBtn}">
-                                                    <Setter Property="Content" Value="☆ В избранное"/>
-                                                    <Setter Property="FontFamily" Value="{StaticResource Sans}"/>
-                                                    <Setter Property="FontSize" Value="11"/>
-                                                    <Setter Property="FontWeight" Value="Normal"/>
-                                                    <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsFavorite}" Value="True">
-                                                            <Setter Property="Content" Value="★ В избранном"/>
-                                                            <Setter Property="Foreground" Value="{StaticResource AccentBrush}"/>
-                                                            <Setter Property="Background" Value="#2A1620"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Button.Style>
-                                        </Button>
+                                    <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="4,0,12,0">
+                                        <TextBlock Text="{Binding DisplayTitle}" FontSize="13" Foreground="{StaticResource TextBrush}"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{Binding Summary}" FontFamily="{StaticResource Mono}" FontSize="10.5"
+                                                   Foreground="{StaticResource MutedBrush}" Margin="0,4,0,0"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
 
-                                        <Button Grid.Column="4" Content="Просмотр" Click="ViewArticle_Click" VerticalAlignment="Center"
-                                                Margin="0,0,6,0" Style="{StaticResource FlatBtn}" Height="28" Padding="9,0"
-                                                FontFamily="{StaticResource Sans}" FontSize="11" FontWeight="Normal"/>
+                                    <Button Grid.Column="3" Click="ToggleFavorite_Click" VerticalAlignment="Center" Margin="0,0,6,0"
+                                            Height="28" Padding="9,0" ToolTip="Добавить в избранное">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource FlatBtn}">
+                                                <Setter Property="Content" Value="☆ В избранное"/>
+                                                <Setter Property="FontFamily" Value="{StaticResource Sans}"/>
+                                                <Setter Property="FontSize" Value="11"/>
+                                                <Setter Property="FontWeight" Value="Normal"/>
+                                                <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsFavorite}" Value="True">
+                                                        <Setter Property="Content" Value="★ В избранном"/>
+                                                        <Setter Property="Foreground" Value="{StaticResource AccentBrush}"/>
+                                                        <Setter Property="Background" Value="#2A1620"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
 
-                                        <Button Grid.Column="5" Click="ToggleCase_Click" VerticalAlignment="Center"
-                                                ToolTip="Добавить / убрать из кейса">
-                                            <Button.Style>
-                                                <Style TargetType="Button" BasedOn="{StaticResource SquareBtn}">
-                                                    <Setter Property="Width" Value="28"/>
-                                                    <Setter Property="Height" Value="28"/>
-                                                    <Setter Property="Content" Value="+"/>
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsInCase}" Value="True">
-                                                            <Setter Property="Content" Value="✓"/>
-                                                            <Setter Property="Background" Value="{StaticResource AccentBrush}"/>
-                                                            <Setter Property="Foreground" Value="#FFFFFF"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Button.Style>
-                                        </Button>
-                                    </Grid>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </ScrollViewer>
+                                    <Button Grid.Column="4" Content="Просмотр" Click="ViewArticle_Click" VerticalAlignment="Center"
+                                            Margin="0,0,6,0" Style="{StaticResource FlatBtn}" Height="28" Padding="9,0"
+                                            FontFamily="{StaticResource Sans}" FontSize="11" FontWeight="Normal"/>
 
-                <TextBlock x:Name="EmptyList" Grid.Row="1" Text="НИЧЕГО НЕ НАЙДЕНО"
+                                    <Button Grid.Column="5" Click="ToggleCase_Click" VerticalAlignment="Center"
+                                            ToolTip="Добавить / убрать из кейса">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource SquareBtn}">
+                                                <Setter Property="Width" Value="28"/>
+                                                <Setter Property="Height" Value="28"/>
+                                                <Setter Property="Content" Value="+"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsInCase}" Value="True">
+                                                        <Setter Property="Content" Value="✓"/>
+                                                        <Setter Property="Background" Value="{StaticResource AccentBrush}"/>
+                                                        <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+
+                <TextBlock x:Name="EmptyList" Grid.Row="2" Text="НИЧЕГО НЕ НАЙДЕНО"
                            FontFamily="{StaticResource Mono}" FontSize="11" Foreground="{StaticResource MutedBrush}"
                            HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
             </Grid>
@@ -273,7 +313,7 @@
                                                 <TextBlock Grid.Column="1" Text="{Binding Number}" FontFamily="{StaticResource Mono}"
                                                            FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}"
                                                            Margin="8,0,0,0" VerticalAlignment="Center"/>
-                                                <TextBlock Grid.Column="2" Text="{Binding Title}" FontSize="11.5"
+                                                <TextBlock Grid.Column="2" Text="{Binding DisplayTitle}" FontSize="11.5"
                                                            Foreground="{StaticResource MutedBrush}" Margin="8,0,8,0"
                                                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                                 <Button Grid.Column="3" Content="×" Click="RemoveFromCase_Click"
@@ -388,6 +428,14 @@
 
                             <Border Height="1" Background="{StaticResource BorderBrush}" Margin="0,0,0,14"/>
 
+                            <!-- Lawyer profile -->
+                            <TextBlock Text="ПРОФИЛЬ" FontFamily="{StaticResource Mono}" FontSize="10" FontWeight="SemiBold"
+                                       Foreground="{StaticResource MutedBrush}" Margin="0,0,0,8"/>
+                            <TextBlock Text="Имя адвоката (подставляется в памятки)" FontSize="11" Foreground="{StaticResource MutedBrush}"
+                                       Margin="0,0,0,5"/>
+                            <TextBox x:Name="LawyerNameBox" Style="{StaticResource DarkInput}" Height="32"
+                                     VerticalContentAlignment="Center" Margin="0,0,0,14"/>
+
                             <!-- Hotkeys -->
                             <TextBlock Text="ГОРЯЧИЕ КЛАВИШИ" FontFamily="{StaticResource Mono}" FontSize="10" FontWeight="SemiBold"
                                        Foreground="{StaticResource MutedBrush}" Margin="0,0,0,8"/>
@@ -428,8 +476,26 @@
                                 <Button x:Name="HotkeyTimerBtn" Grid.Column="1" Content="Ctrl+T" Style="{StaticResource FlatBtn}"
                                         Width="150" Height="30" Click="HotkeyButton_Click" Tag="timer"/>
                             </Grid>
-                            <TextBlock Text="Нажмите на поле и введите комбинацию: Ctrl / Alt / Shift + клавиша."
-                                       FontSize="11" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,14"/>
+                            <Grid Margin="0,0,0,7">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Закрепить поверх окон" FontSize="12" VerticalAlignment="Center"/>
+                                <Button x:Name="HotkeyPinBtn" Grid.Column="1" Content="Ctrl+P" Style="{StaticResource FlatBtn}"
+                                        Width="150" Height="30" Click="HotkeyButton_Click" Tag="pin"/>
+                            </Grid>
+                            <Grid Margin="0,0,0,7">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Скрыть / показать окно" FontSize="12" VerticalAlignment="Center"/>
+                                <Button x:Name="HotkeyVisibilityBtn" Grid.Column="1" Content="Ctrl+H" Style="{StaticResource FlatBtn}"
+                                        Width="150" Height="30" Click="HotkeyButton_Click" Tag="visibility"/>
+                            </Grid>
+                            <TextBlock Text="Нажмите на поле и введите комбинацию: Ctrl / Alt / Shift + клавиша. Клавиши закрепления и показа работают глобально."
+                                       FontSize="11" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,0,0,14"/>
 
                             <Border Height="1" Background="{StaticResource BorderBrush}" Margin="0,0,0,14"/>
 

@@ -14,6 +14,11 @@ public sealed class AppSettings
     public string HotkeyRefresh { get; set; } = "Ctrl+R";
     public string HotkeyCopy { get; set; } = "Ctrl+Shift+C";
     public string HotkeyTimer { get; set; } = "Ctrl+T";
+    public string HotkeyPin { get; set; } = "Ctrl+P";
+    public string HotkeyVisibility { get; set; } = "Ctrl+H";
+
+    /// <summary>Имя адвоката для памяток и профиля в приложении.</summary>
+    public string LawyerName { get; set; } = "Tommy Harlow";
 
     public List<string> Favorites { get; set; } = new();
     public List<string> Sources { get; set; } = DefaultSources();
@@ -33,6 +38,9 @@ public sealed class AppSettings
         HotkeyRefresh = HotkeyRefresh,
         HotkeyCopy = HotkeyCopy,
         HotkeyTimer = HotkeyTimer,
+        HotkeyPin = HotkeyPin,
+        HotkeyVisibility = HotkeyVisibility,
+        LawyerName = LawyerName,
         Favorites = new List<string>(Favorites),
         Sources = new List<string>(Sources),
     };
