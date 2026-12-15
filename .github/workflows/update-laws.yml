@@ -1,0 +1,50 @@
+name: Update laws catalog
+
+on:
+  schedule:
+    # GitHub cron минимум ~каждые 5 минут; на практике возможна задержка 5–15 минут.
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "collector/**"
+      - ".github/workflows/update-laws.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-laws
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r collector/requirements.txt
+
+      - name: Collect laws
+        env:
+          FORUM_COOKIE: ${{ secrets.FORUM_COOKIE }}
+          LAW_SOURCES: ${{ secrets.LAW_SOURCES }}
+        run: python collector/collector.py
+
+      - name: Commit laws.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add laws.json
+          if git diff --cached --quiet; then
+            echo "laws.json не изменился"
+          else
+            git commit -m "chore: update laws.json"
+            git push
+          fi

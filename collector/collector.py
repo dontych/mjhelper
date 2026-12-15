@@ -1,0 +1,412 @@
+#!/usr/bin/env python3
+"""
+Сборщик законов с forum.majestic-rp.ru -> laws.json.
+
+Запуск (локально / GitHub Actions):
+    FORUM_COOKIE="..." python collector/collector.py
+    LAW_SOURCES="https://forum.majestic-rp.ru/forums/...; https://forum.majestic-rp.ru/threads/..." \
+        python collector/collector.py
+
+Переменные окружения:
+    FORUM_COOKIE  — Cookie авторизованного аккаунта (секрет GitHub).
+    LAW_SOURCES   — дополнительные URL разделов/тем (через запятую, пробел или перенос строки).
+    OUTPUT_FILE   — путь к результату (по умолчанию laws.json).
+    MAX_THREADS   — лимит тем на один раздел (по умолчанию 40).
+
+Формат laws.json совместим с кэшем приложения MajHelper:
+    [{"Category","Code","Number","Title","Penalty","Body","SourceUrl"}, ...]
+"""
+import json
+import os
+import re
+import sys
+import time
+from html import unescape
+from urllib.parse import urlsplit
+
+import requests
+from bs4 import BeautifulSoup
+from Crypto.Cipher import AES
+
+BASE = "https://forum.majestic-rp.ru"
+UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+)
+
+DEFAULT_SOURCES = [
+    # Публичные темы сервера Memphis
+    "https://forum.majestic-rp.ru/forums/memphis.1523/",
+    "https://forum.majestic-rp.ru/threads/pravila-gosudarstvennykh-organizatsii.8672/",
+    # Дополнительные источники передаются через переменную окружения LAW_SOURCES.
+]
+
+EXTRA_SOURCES = [
+    u.strip()
+    for u in re.split(r"[\s,]+", os.environ.get("LAW_SOURCES", ""))
+    if u.strip()
+]
+SOURCES = list(dict.fromkeys(DEFAULT_SOURCES + EXTRA_SOURCES))
+COOKIE = os.environ.get("FORUM_COOKIE", "").strip()
+OUTPUT_FILE = os.environ.get("OUTPUT_FILE", "laws.json")
+MAX_THREADS = int(os.environ.get("MAX_THREADS", "40"))
+MAX_FORUMS = int(os.environ.get("MAX_FORUMS", "120"))
+MAX_FORUM_DEPTH = int(os.environ.get("MAX_FORUM_DEPTH", "2"))
+REQUEST_DELAY = float(os.environ.get("REQUEST_DELAY", "1.5"))
+
+NUMBER_LINE = re.compile(r"^(?:Статья\s+(\d+(?:\.\d+){0,2})|(\d+(?:\.\d+){1,2}))\.?\s*(.*)$")
+THREAD_URL_RE = re.compile(r"/threads/[^/]+\.\d+$")
+FORUM_URL_RE = re.compile(r"/forums/[^/]+\.\d+/?$")
+_last_request = 0.0
+
+
+def _throttle() -> None:
+    """Небольшая пауза между запросами, чтобы форум не отвечал 429."""
+    global _last_request
+    wait = REQUEST_DELAY - (time.monotonic() - _last_request)
+    if wait > 0:
+        time.sleep(wait)
+    _last_request = time.monotonic()
+
+
+def build_session() -> requests.Session:
+    s = requests.Session()
+    s.headers.update(
+        {
+            "User-Agent": UA,
+            "Accept-Language": "ru-RU,ru;q=0.9",
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        }
+    )
+    if COOKIE:
+        for pair in COOKIE.split(";"):
+            if "=" not in pair:
+                continue
+            name, value = pair.split("=", 1)
+            s.cookies.set(name.strip(), value.strip(), domain="forum.majestic-rp.ru", path="/")
+    return s
+
+
+def solve_challenge(session: requests.Session, html: str) -> bool:
+    """DDoS-челлендж форума: cookie R3ACTLB = hex(AES-128-CBC-decrypt(c, key=a, iv=b))."""
+    m = re.search(r"var\s+_0x[0-9a-f]+\s*=\s*\[(.*?)\]\s*;", html, re.S | re.I)
+    if not m:
+        return False
+    hexes = re.findall(r'"([0-9a-f]{32})"', m.group(1))
+    if len(hexes) < 3:
+        return False
+    a, b, c = (bytes.fromhex(x) for x in hexes[:3])
+    value = AES.new(a, AES.MODE_CBC, b).decrypt(c).hex()
+    session.cookies.set("R3ACTLB", value, domain="forum.majestic-rp.ru", path="/")
+    return True
+
+
+def get(session: requests.Session, url: str) -> str:
+    last_error = None
+    for attempt in range(5):
+        _throttle()
+        try:
+            r = session.get(url, timeout=30)
+        except requests.RequestException as e:
+            last_error = e
+            time.sleep(2 * (attempt + 1))
+            continue
+        if "slowAES" in r.text or "vddosw3data" in r.text:
+            if not solve_challenge(session, r.text):
+                raise RuntimeError("не удалось решить JS-проверку форума")
+            continue
+        if r.status_code == 429:
+            last_error = RuntimeError("HTTP 429")
+            time.sleep(10 * (attempt + 1))
+            continue
+        if r.status_code >= 400:
+            raise RuntimeError(f"HTTP {r.status_code}")
+        return r.text
+    raise RuntimeError(f"нет ответа: {last_error}")
+
+
+def is_thread_url(url: str) -> bool:
+    return url.startswith(BASE) and "/threads/" in url
+
+
+def extract_thread_links(html: str, source_url: str) -> list[str]:
+    soup = BeautifulSoup(html, "html.parser")
+    result, seen = [], set()
+    for a in soup.select('a[href*="/threads/"]'):
+        href = unescape(a.get("href", ""))
+        if href.startswith("/"):
+            href = BASE + href
+        elif not href.startswith("http"):
+            continue
+        idx = href.find("/post-")
+        if idx > 0:
+            href = href[:idx]
+        if href.endswith("/latest"):
+            href = href[:-7]
+        href = href.rstrip("/")
+        if not THREAD_URL_RE.search(href):
+            continue
+        if href not in seen:
+            seen.add(href)
+            result.append(href)
+            if len(result) >= MAX_THREADS:
+                break
+    return result
+
+
+def extract_subforum_links(html: str, source_url: str) -> list[str]:
+    """Ссылки на подразделы (форумы) внутри страницы раздела; служебные ссылки отбрасываются."""
+    soup = BeautifulSoup(html, "html.parser")
+    anchors = soup.select('.p-body-content a[href*="/forums/"]') or soup.select('a[href*="/forums/"]')
+    current = source_url.rstrip("/") + "/"
+    result, seen = [], set()
+    for a in anchors:
+        href = unescape(a.get("href", ""))
+        if href.startswith("/"):
+            href = BASE + href
+        elif not href.startswith("http"):
+            continue
+        parts = urlsplit(href)
+        if f"{parts.scheme}://{parts.netloc}" != BASE:
+            continue
+        if not FORUM_URL_RE.search(parts.path):
+            continue
+        normalized = f"{BASE}{parts.path.rstrip('/')}/"
+        if normalized == current or normalized in seen:
+            continue
+        seen.add(normalized)
+        result.append(normalized)
+    return result
+
+
+def html_to_text(html: str) -> str:
+    if not html:
+        return ""
+    s = re.sub(r"<br\s*/?>", "\n", html, flags=re.I)
+    s = re.sub(r"</(p|div|li|tr|h[1-6]|blockquote|td)>", "\n", s, flags=re.I)
+    s = re.sub(r"<(script|style)[^>]*>.*?</\1>", "", s, flags=re.I | re.S)
+    s = re.sub(r"<[^>]+>", "", s)
+    s = unescape(s).replace("\u00a0", " ").replace("\u200b", "").replace("\r", "")
+    lines = [re.sub(r"[ \t]+", " ", line).strip() for line in s.split("\n")]
+    out, empty = [], 0
+    for line in lines:
+        if not line:
+            empty += 1
+            if empty > 1:
+                continue
+        else:
+            empty = 0
+        out.append(line)
+    return "\n".join(out).strip()
+
+
+def trim_to(s: str, max_len: int) -> str:
+    if not s:
+        return ""
+    s = re.sub(r"\s+", " ", s).strip()
+    return s if len(s) <= max_len else s[: max_len - 1].rstrip() + "…"
+
+
+def extract_penalty(body: str) -> str:
+    best = None
+    for m in re.finditer(r"\|\s*([^|\n]+)", body):
+        v = m.group(1).strip().rstrip(".")
+        if not v:
+            continue
+        low = v.lower()
+        if any(k in low for k in ("demorgan", "warn", "ban", "штраф", "лет", "минут",
+                                  "выговор", "арест", "лишение")):
+            best = v
+            break
+    if not best:
+        return "—"
+    return best if len(best) <= 60 else best[:57].rstrip() + "…"
+
+
+def classify(title: str) -> str:
+    t = (title or "").lower()
+    if "конституц" in t:
+        return "Конституция"
+    if "памятк" in t or "миранд" in t:
+        return "Памятки"
+    if "кодекс" in t:
+        return "Кодексы"
+    if any(k in t for k in ("устав", "регламент", "правила", "дисциплинар")):
+        return "Уставы и регламенты"
+    if "закон" in t:
+        return "Законы"
+    return "Уставы и регламенты"
+
+
+def code_for(category: str, title: str) -> str:
+    t = (title or "").lower()
+    if category == "Конституция":
+        return "КН"
+    if category == "Памятки":
+        return "ПАМ"
+    if category == "Законы":
+        return "ЗШ"
+    if category == "Кодексы":
+        if "уголовн" in t:
+            return "УК"
+        if "процессуальн" in t:
+            return "ПК"
+        if "административн" in t:
+            return "АК"
+        if "дорожн" in t:
+            return "ДК"
+        return "КД"
+    return "УСТ"
+
+
+def split_into_articles(text: str, thread_title: str) -> list[tuple[str, str, str]]:
+    items = []
+    lines = [line.strip() for line in text.split("\n")]
+    pending_heading = None
+    cur_number = None
+    cur_title = None
+    cur_body: list[str] = []
+
+    def flush():
+        nonlocal cur_number, cur_title, cur_body
+        if cur_number is None:
+            return
+        body = "\n".join(cur_body).strip()
+        title = cur_title
+        if not title or len(title) > 100:
+            title = f"{trim_to(thread_title, 70)} — п. {cur_number}"
+        items.append((cur_number, title, body))
+        cur_number = None
+        cur_title = None
+        cur_body = []
+
+    for line in lines:
+        if not line:
+            continue
+        m = NUMBER_LINE.match(line)
+        if m:
+            flush()
+            cur_number = m.group(1) or m.group(2)
+            heading = m.group(3).strip().rstrip(".")
+            if "|" in heading:
+                heading = heading.split("|", 1)[0].strip().rstrip(".")
+            if 0 < len(heading) <= 90:
+                cur_title = heading
+                pending_heading = None
+            else:
+                cur_title = pending_heading or thread_title
+                pending_heading = None
+            cur_body.append(line)
+            continue
+
+        if cur_number is not None:
+            cur_body.append(line)
+        elif len(line) <= 60 and not line.startswith("|"):
+            pending_heading = line.rstrip(":")
+
+    flush()
+    if not items:
+        items.append(("1", trim_to(thread_title, 90), text))
+    return items
+
+
+def parse_thread(html: str, source_url: str) -> list[dict]:
+    soup = BeautifulSoup(html, "html.parser")
+    h1 = soup.select_one("h1.p-title-value")
+    thread_title = " ".join(h1.get_text(" ", strip=True).split()) if h1 else source_url
+    post = soup.select_one(".message-body .bbWrapper")
+    if not post:
+        return []
+    text = html_to_text(str(post))
+    if not text.strip():
+        return []
+
+    category = classify(thread_title)
+    code = code_for(category, thread_title)
+    out = []
+    for number, title, body in split_into_articles(text, thread_title):
+        out.append(
+            {
+                "Category": category,
+                "Code": code,
+                "Number": number,
+                "Title": title,
+                "Penalty": extract_penalty(body),
+                "Body": body,
+                "SourceUrl": source_url,
+            }
+        )
+    return out
+
+
+def main() -> int:
+    session = build_session()
+    if not COOKIE:
+        print("FORUM_COOKIE не задан — будут доступны только источники без авторизации", file=sys.stderr)
+
+    thread_urls, seen = [], set()
+    visited_forums = set()
+
+    def add_thread(link: str) -> None:
+        if link not in seen:
+            seen.add(link)
+            thread_urls.append(link)
+
+    def visit_forum(url: str, depth: int) -> None:
+        url = url.rstrip("/") + "/"
+        if url in visited_forums or len(visited_forums) >= MAX_FORUMS:
+            return
+        visited_forums.add(url)
+        indent = "  " * depth
+        try:
+            html = get(session, url)
+        except Exception as e:  # noqa: BLE001
+            print(f"ОШИБКА раздел {url}: {e}", file=sys.stderr)
+            return
+        links = extract_thread_links(html, url)
+        print(f"{indent}{url}: тем {len(links)}", file=sys.stderr)
+        for link in links:
+            add_thread(link)
+        if depth >= MAX_FORUM_DEPTH:
+            return
+        for sub in extract_subforum_links(html, url):
+            visit_forum(sub, depth + 1)
+
+    for source in SOURCES:
+        if is_thread_url(source):
+            add_thread(source)
+        else:
+            visit_forum(source, 0)
+
+    articles, keys = [], set()
+    for url in thread_urls:
+        try:
+            html = get(session, url)
+            items = parse_thread(html, url)
+            for item in items:
+                key = (item["Category"], item["SourceUrl"], item["Number"])
+                if key in keys:
+                    continue
+                keys.add(key)
+                articles.append(item)
+            print(f"  {url}: статей {len(items)}", file=sys.stderr)
+        except Exception as e:  # noqa: BLE001
+            print(f"ОШИБКА тема {url}: {e}", file=sys.stderr)
+
+    if not articles:
+        print("Не удалось получить ни одной статьи", file=sys.stderr)
+        return 1
+
+    with open(OUTPUT_FILE, "w", encoding="utf-8") as f:
+        json.dump(articles, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+
+    by_cat: dict[str, int] = {}
+    for a in articles:
+        by_cat[a["Category"]] = by_cat.get(a["Category"], 0) + 1
+    print(f"Записано {len(articles)} статей в {OUTPUT_FILE}: {by_cat}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
