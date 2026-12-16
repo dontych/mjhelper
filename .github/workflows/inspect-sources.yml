@@ -1,0 +1,23 @@
+name: Inspect law sources
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r collector/requirements.txt
+      - name: Inspect
+        env:
+          FORUM_COOKIE: ${{ secrets.FORUM_COOKIE }}
+          LAW_SOURCES: ${{ secrets.LAW_SOURCES }}
+        run: python collector/inspect_sources.py
