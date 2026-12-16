@@ -53,7 +53,7 @@ COOKIE = os.environ.get("FORUM_COOKIE", "").strip()
 OUTPUT_FILE = os.environ.get("OUTPUT_FILE", "laws.json")
 MAX_THREADS = int(os.environ.get("MAX_THREADS", "40"))
 MAX_FORUMS = int(os.environ.get("MAX_FORUMS", "120"))
-MAX_FORUM_DEPTH = int(os.environ.get("MAX_FORUM_DEPTH", "2"))
+MAX_FORUM_DEPTH = int(os.environ.get("MAX_FORUM_DEPTH", "0"))
 REQUEST_DELAY = float(os.environ.get("REQUEST_DELAY", "1.5"))
 
 NUMBER_LINE = re.compile(r"^(?:Статья\s+(\d+(?:\.\d+){0,2})|(\d+(?:\.\d+){1,2}))\.?\s*(.*)$")
@@ -139,6 +139,10 @@ def is_memphis_page(html: str) -> bool:
     title = " ".join(h1.get_text(" ", strip=True).split()) if h1 else ""
     crumbs = " ".join(a.get_text(" ", strip=True) for a in soup.select(".p-breadcrumbs a"))
     return "memphis" in f"{title} {crumbs}".lower()
+
+
+def normalize_thread_title(title: str) -> str:
+    return re.sub(r"[^0-9a-zа-яё]+", "", (title or "").lower())
 
 
 def extract_thread_links(html: str, source_url: str) -> list[str]:
@@ -433,6 +437,7 @@ def main() -> int:
     visited_forums = set()
 
     def add_thread(link: str) -> None:
+        link = link.rstrip("/")
         if link not in seen:
             seen.add(link)
             thread_urls.append(link)
@@ -466,20 +471,45 @@ def main() -> int:
         else:
             visit_forum(source, 0)
 
-    articles, keys = [], set()
+    records = []
     for url in thread_urls:
         try:
             html = get(session, url)
             items = parse_thread(html, url)
-            for item in items:
-                key = (item["Category"], item["SourceUrl"], item["Number"])
-                if key in keys:
-                    continue
-                keys.add(key)
-                articles.append(item)
+            if not items:
+                print(f"  {url}: пропущено (не Memphis или пусто)", file=sys.stderr)
+                continue
+            soup = BeautifulSoup(html, "html.parser")
+            h1 = soup.select_one("h1.p-title-value")
+            thread_title = " ".join(h1.get_text(" ", strip=True).split()) if h1 else url
+            try:
+                thread_id = int(url.rsplit(".", 1)[-1])
+            except ValueError:
+                thread_id = 0
+            title_key = normalize_thread_title(thread_title) or url
+            records.append((title_key, thread_id, url, thread_title, items))
             print(f"  {url}: статей {len(items)}", file=sys.stderr)
         except Exception as e:  # noqa: BLE001
             print(f"ОШИБКА тема {url}: {e}", file=sys.stderr)
+
+    # Одинаковые темы (старая и новая редакция) оставляем только в последней версии.
+    best: dict[str, tuple[int, str, str, list[dict]]] = {}
+    for title_key, thread_id, url, thread_title, items in records:
+        if title_key in best and best[title_key][0] >= thread_id:
+            print(f"  дубль темы пропущен: {thread_title} ({url})", file=sys.stderr)
+            continue
+        if title_key in best:
+            print(f"  старая версия темы заменена: {best[title_key][2]}", file=sys.stderr)
+        best[title_key] = (thread_id, url, thread_title, items)
+
+    articles, keys = [], set()
+    for thread_id, url, thread_title, items in best.values():
+        for item in items:
+            key = (item["Category"], item["SourceUrl"], item["Number"])
+            if key in keys:
+                continue
+            keys.add(key)
+            articles.append(item)
 
     if not articles:
         print("Не удалось получить ни одной статьи", file=sys.stderr)
