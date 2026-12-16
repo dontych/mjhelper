@@ -213,12 +213,21 @@ def localize_image(session: requests.Session, url: str) -> str | None:
     if key in _image_cache:
         return _image_cache[key]
 
+    digest = hashlib.sha1(key.encode("utf-8")).hexdigest()[:20]
+    # Уже скачанную картинку повторно не запрашиваем с форума.
+    if os.path.isdir(IMAGE_DIR):
+        for name in os.listdir(IMAGE_DIR):
+            if name.rsplit(".", 1)[0] == digest:
+                result = f"{IMAGE_BASE_URL}/{name}"
+                _image_cache[key] = result
+                return result
+
     downloaded = download_image(session, url)
     if not downloaded:
         _image_cache[key] = None
         return None
     data, ext = downloaded
-    name = hashlib.sha1(key.encode("utf-8")).hexdigest()[:20] + ext
+    name = digest + ext
     os.makedirs(IMAGE_DIR, exist_ok=True)
     path = os.path.join(IMAGE_DIR, name)
     if not os.path.exists(path):
