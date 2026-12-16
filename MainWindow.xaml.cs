@@ -2,10 +2,14 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using MajHelper.Data;
 using MajHelper.Models;
@@ -16,6 +20,23 @@ namespace MajHelper;
 public partial class MainWindow : Window
 {
     private static readonly KeyGestureConverter GestureConverter = new();
+    private static readonly Regex SentenceRegex = new(@"(?<=[.!?])\s+", RegexOptions.Compiled);
+    private static readonly Regex NoteRegex = new(
+        @"\b(исключени[ея]|примечани[ея]|важно|внимание)\b",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Brush NoteExceptionBrush = FrozenBrush("#F87171");
+    private static readonly Brush NoteExceptionBack = FrozenBrush("#2EF87171");
+    private static readonly Brush NoteWarningBrush = FrozenBrush("#FBBF24");
+    private static readonly Brush NoteWarningBack = FrozenBrush("#2EFBBF24");
+    private static readonly Brush NoteImportantBrush = FrozenBrush("#F472B6");
+    private static readonly Brush NoteImportantBack = FrozenBrush("#2EF472B6");
+
+    private static Brush FrozenBrush(string hex)
+    {
+        var brush = (SolidColorBrush)new BrushConverter().ConvertFromString(hex)!;
+        brush.Freeze();
+        return brush;
+    }
 
     private const int WmHotkey = 0x0312;
     private const int HotkeyIdPin = 0x4D01;
@@ -403,10 +424,122 @@ public partial class MainWindow : Window
         DetailNumber.Text = a.Number;
         DetailTitle.Text = a.DisplayTitle;
         DetailMeta.Text = a.MetaLine + (a.Origin == "forum" ? "  ·  форум" : "");
-        DetailBody.Text = string.IsNullOrWhiteSpace(a.Body) ? "Текст статьи не загружен." : ApplyLawyerName(a.Body);
+        RenderDetailBody(string.IsNullOrWhiteSpace(a.Body) ? "Текст статьи не загружен." : ApplyLawyerName(a.Body));
+        RenderDetailImages(a.Images);
         DetailSourceButton.Visibility = string.IsNullOrEmpty(a.SourceUrl) ? Visibility.Collapsed : Visibility.Visible;
         UpdateDetailButtons();
         DetailOverlay.Visibility = Visibility.Visible;
+    }
+
+    private void RenderDetailBody(string text)
+    {
+        DetailBody.Inlines.Clear();
+        var lines = (text ?? "").Replace("\r", "").Split('\n');
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var line = lines[i];
+            if (line.Length > 0)
+            {
+                var sentences = SentenceRegex.Split(line);
+                for (var j = 0; j < sentences.Length; j++)
+                {
+                    if (j > 0) DetailBody.Inlines.Add(new Run(" "));
+                    AddSentenceRuns(sentences[j]);
+                }
+            }
+            if (i < lines.Length - 1) DetailBody.Inlines.Add(new LineBreak());
+        }
+    }
+
+    private void AddSentenceRuns(string sentence)
+    {
+        var match = NoteRegex.Match(sentence);
+        if (!match.Success)
+        {
+            DetailBody.Inlines.Add(new Run(sentence));
+            return;
+        }
+
+        var (foreground, background) = NoteBrushes(match.Value);
+        if (match.Index > 0)
+            DetailBody.Inlines.Add(new Run(sentence[..match.Index]));
+        DetailBody.Inlines.Add(new Run(match.Value)
+        {
+            Foreground = foreground,
+            Background = background,
+            FontWeight = FontWeights.SemiBold,
+        });
+        var tail = sentence[(match.Index + match.Length)..];
+        if (tail.Length > 0)
+            DetailBody.Inlines.Add(new Run(tail) { Foreground = foreground, Background = background });
+    }
+
+    private static (Brush Foreground, Brush Background) NoteBrushes(string keyword)
+    {
+        var low = keyword.ToLowerInvariant();
+        if (low.StartsWith("примечан")) return (NoteWarningBrush, NoteWarningBack);
+        if (low.StartsWith("важно") || low.StartsWith("внимание")) return (NoteImportantBrush, NoteImportantBack);
+        return (NoteExceptionBrush, NoteExceptionBack);
+    }
+
+    private void RenderDetailImages(IReadOnlyList<string> images)
+    {
+        DetailImagesList.Children.Clear();
+        var urls = (images ?? Array.Empty<string>())
+            .Where(url => !string.IsNullOrWhiteSpace(url))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(8)
+            .ToList();
+        DetailImagesPanel.Visibility = urls.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        foreach (var url in urls)
+        {
+            try
+            {
+                var bitmap = new BitmapImage();
+                bitmap.BeginInit();
+                bitmap.UriSource = new Uri(url, UriKind.Absolute);
+                bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                bitmap.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
+                bitmap.DecodePixelWidth = 900;
+                bitmap.EndInit();
+
+                var image = new Image
+                {
+                    Source = bitmap,
+                    MaxWidth = 588,
+                    MaxHeight = 300,
+                    Stretch = Stretch.Uniform,
+                    Cursor = Cursors.Hand,
+                    ToolTip = "Открыть изображение",
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                };
+                RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
+                image.MouseLeftButtonUp += (_, _) => OpenExternal(url);
+
+                var border = new Border
+                {
+                    Child = image,
+                    BorderBrush = (Brush)FindResource("BorderBrush"),
+                    BorderThickness = new Thickness(1),
+                    Background = (Brush)FindResource("PanelBrush"),
+                    Margin = new Thickness(0, 0, 0, 8),
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    ClipToBounds = true,
+                };
+                image.ImageFailed += (_, _) =>
+                {
+                    DetailImagesList.Children.Remove(border);
+                    if (DetailImagesList.Children.Count == 0)
+                        DetailImagesPanel.Visibility = Visibility.Collapsed;
+                };
+                DetailImagesList.Children.Add(border);
+            }
+            catch
+            {
+                // Некорректный URL изображения просто пропускаем.
+            }
+        }
     }
 
     private string ApplyLawyerName(string text)

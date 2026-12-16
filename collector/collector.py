@@ -14,7 +14,7 @@
     MAX_THREADS   — лимит тем на один раздел (по умолчанию 40).
 
 Формат laws.json совместим с кэшем приложения MajHelper:
-    [{"Category","Code","Number","Title","Penalty","Body","SourceUrl"}, ...]
+    [{"Category","Code","Number","Title","Penalty","Body","SourceUrl","Images"?}, ...]
 """
 import json
 import os
@@ -22,7 +22,7 @@ import re
 import sys
 import time
 from html import unescape
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import requests
 from bs4 import BeautifulSoup
@@ -35,10 +35,12 @@ UA = (
 )
 
 DEFAULT_SOURCES = [
-    # Публичные темы сервера Memphis
+    # Сервер Memphis: законодательная база и публичные правила сервера.
+    "https://forum.majestic-rp.ru/forums/zakonodatel-naya-baza.1471/",
     "https://forum.majestic-rp.ru/forums/memphis.1523/",
-    "https://forum.majestic-rp.ru/threads/pravila-gosudarstvennykh-organizatsii.8672/",
+    "https://forum.majestic-rp.ru/threads/ustav-pravitel-stva-shtata-san-andreas.3724637/",
     # Дополнительные источники передаются через переменную окружения LAW_SOURCES.
+    # Любые разделы/темы других серверов отбрасываются: приложение работает только с Memphis.
 ]
 
 EXTRA_SOURCES = [
@@ -57,6 +59,7 @@ REQUEST_DELAY = float(os.environ.get("REQUEST_DELAY", "1.5"))
 NUMBER_LINE = re.compile(r"^(?:Статья\s+(\d+(?:\.\d+){0,2})|(\d+(?:\.\d+){1,2}))\.?\s*(.*)$")
 THREAD_URL_RE = re.compile(r"/threads/[^/]+\.\d+$")
 FORUM_URL_RE = re.compile(r"/forums/[^/]+\.\d+/?$")
+IMG_PLACEHOLDER = re.compile(r"\[\[IMG:([^\]\n]+)\]\]")
 _last_request = 0.0
 
 
@@ -129,6 +132,15 @@ def is_thread_url(url: str) -> bool:
     return url.startswith(BASE) and "/threads/" in url
 
 
+def is_memphis_page(html: str) -> bool:
+    """Страница относится к серверу Memphis (заголовок или хлебные крошки)."""
+    soup = BeautifulSoup(html, "html.parser")
+    h1 = soup.select_one("h1.p-title-value")
+    title = " ".join(h1.get_text(" ", strip=True).split()) if h1 else ""
+    crumbs = " ".join(a.get_text(" ", strip=True) for a in soup.select(".p-breadcrumbs a"))
+    return "memphis" in f"{title} {crumbs}".lower()
+
+
 def extract_thread_links(html: str, source_url: str) -> list[str]:
     soup = BeautifulSoup(html, "html.parser")
     result, seen = [], set()
@@ -182,7 +194,29 @@ def extract_subforum_links(html: str, source_url: str) -> list[str]:
 def html_to_text(html: str) -> str:
     if not html:
         return ""
-    s = re.sub(r"<br\s*/?>", "\n", html, flags=re.I)
+
+    def img_repl(match: re.Match) -> str:
+        tag = match.group(0)
+        low = tag.lower()
+        if "smilie" in low or "avatar" in low:
+            return ""
+        w = re.search(r'width\s*=\s*["\']?(\d+)', tag, re.I)
+        h = re.search(r'height\s*=\s*["\']?(\d+)', tag, re.I)
+        if (w and int(w.group(1)) <= 24) or (h and int(h.group(1)) <= 24):
+            return ""
+        src = re.search(r'(?:data-src|src)\s*=\s*["\']([^"\']+)', tag, re.I)
+        if not src:
+            return ""
+        url = unescape(src.group(1)).strip()
+        if not url or url.startswith("data:"):
+            return ""
+        url = urljoin(BASE, url)
+        if not url.startswith("http"):
+            return ""
+        return f"\n[[IMG:{url}]]\n"
+
+    s = re.sub(r"<img\b[^>]*>", img_repl, html, flags=re.I)
+    s = re.sub(r"<br\s*/?>", "\n", s, flags=re.I)
     s = re.sub(r"</(p|div|li|tr|h[1-6]|blockquote|td)>", "\n", s, flags=re.I)
     s = re.sub(r"<(script|style)[^>]*>.*?</\1>", "", s, flags=re.I | re.S)
     s = re.sub(r"<[^>]+>", "", s)
@@ -225,7 +259,7 @@ def extract_penalty(body: str) -> str:
 
 def classify(title: str) -> str:
     t = (title or "").lower()
-    if "конституц" in t:
+    if "конституция" in t:
         return "Конституция"
     if "памятк" in t or "миранд" in t:
         return "Памятки"
@@ -276,19 +310,27 @@ def derive_title(body: str) -> str:
     return first
 
 
-def split_into_articles(text: str, thread_title: str) -> list[tuple[str, str, str]]:
+def split_into_articles(text: str, thread_title: str) -> list[tuple[str, str, str, list[str]]]:
     items = []
     lines = [line.strip() for line in text.split("\n")]
     pending_heading = None
     cur_number = None
     cur_title = None
     cur_body: list[str] = []
+    orphan_images: list[str] = []
 
     def flush():
         nonlocal cur_number, cur_title, cur_body
         if cur_number is None:
             return
-        body = "\n".join(cur_body).strip()
+        raw_body = "\n".join(cur_body).strip()
+        images = []
+        for url in IMG_PLACEHOLDER.findall(raw_body):
+            if url not in images:
+                images.append(url)
+        body = IMG_PLACEHOLDER.sub("", raw_body)
+        body = re.sub(r"[ \t]+", " ", body)
+        body = re.sub(r"\n[ \t]*\n+", "\n\n", body).strip()
         title = cur_title
         derived = derive_title(body)
 
@@ -298,7 +340,7 @@ def split_into_articles(text: str, thread_title: str) -> list[tuple[str, str, st
         if not title or len(title) > 100:
             title = f"{trim_to(thread_title, 70)} — п. {cur_number}"
 
-        items.append((cur_number, title, body))
+        items.append((cur_number, title, body, images))
         cur_number = None
         cur_title = None
         cur_body = []
@@ -325,16 +367,34 @@ def split_into_articles(text: str, thread_title: str) -> list[tuple[str, str, st
 
         if cur_number is not None:
             cur_body.append(line)
-        elif len(line) <= 60 and not line.startswith("|"):
-            pending_heading = line.rstrip(":")
+            continue
+
+        # Изображения до первой статьи не выбрасываем: они станут иллюстрациями первой статьи.
+        for url in IMG_PLACEHOLDER.findall(line):
+            if url not in orphan_images:
+                orphan_images.append(url)
+        rest = IMG_PLACEHOLDER.sub("", line).strip()
+        if rest and len(rest) <= 60 and not rest.startswith("|"):
+            pending_heading = rest.rstrip(":")
 
     flush()
+    if items and orphan_images:
+        number, title, body, images = items[0]
+        merged = orphan_images + [url for url in images if url not in orphan_images]
+        items[0] = (number, title, body, merged)
     if not items:
-        items.append(("1", derive_title(text) or trim_to(thread_title, 90), text))
+        images = []
+        for url in IMG_PLACEHOLDER.findall(text):
+            if url not in images:
+                images.append(url)
+        body = IMG_PLACEHOLDER.sub("", text).strip()
+        items.append(("1", derive_title(body) or trim_to(thread_title, 90), body, images))
     return items
 
 
 def parse_thread(html: str, source_url: str) -> list[dict]:
+    if not is_memphis_page(html):
+        return []
     soup = BeautifulSoup(html, "html.parser")
     h1 = soup.select_one("h1.p-title-value")
     thread_title = " ".join(h1.get_text(" ", strip=True).split()) if h1 else source_url
@@ -348,18 +408,19 @@ def parse_thread(html: str, source_url: str) -> list[dict]:
     category = classify(thread_title)
     code = code_for(category, thread_title)
     out = []
-    for number, title, body in split_into_articles(text, thread_title):
-        out.append(
-            {
-                "Category": category,
-                "Code": code,
-                "Number": number,
-                "Title": title,
-                "Penalty": extract_penalty(body),
-                "Body": body,
-                "SourceUrl": source_url,
-            }
-        )
+    for number, title, body, images in split_into_articles(text, thread_title):
+        item = {
+            "Category": category,
+            "Code": code,
+            "Number": number,
+            "Title": title,
+            "Penalty": extract_penalty(body),
+            "Body": body,
+            "SourceUrl": source_url,
+        }
+        if images:
+            item["Images"] = images
+        out.append(item)
     return out
 
 
@@ -386,6 +447,9 @@ def main() -> int:
             html = get(session, url)
         except Exception as e:  # noqa: BLE001
             print(f"ОШИБКА раздел {url}: {e}", file=sys.stderr)
+            return
+        if not is_memphis_page(html):
+            print(f"{indent}{url}: пропущено (не Memphis)", file=sys.stderr)
             return
         links = extract_thread_links(html, url)
         print(f"{indent}{url}: тем {len(links)}", file=sys.stderr)

@@ -573,8 +573,15 @@
 
                     <Border Grid.Row="2" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" Margin="0,12,0,0" Padding="0,12,0,0">
                         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="360">
-                            <TextBlock x:Name="DetailBody" Text="" FontSize="12.5" LineHeight="19" Foreground="#C9CED8"
-                                       TextWrapping="Wrap" Margin="0,0,8,0"/>
+                            <StackPanel>
+                                <TextBlock x:Name="DetailBody" Text="" FontSize="12.5" LineHeight="19" Foreground="#C9CED8"
+                                           TextWrapping="Wrap" Margin="0,0,8,0"/>
+                                <StackPanel x:Name="DetailImagesPanel" Visibility="Collapsed" Margin="0,16,8,0">
+                                    <TextBlock Text="ИЗОБРАЖЕНИЯ" FontFamily="{StaticResource Mono}" FontSize="10"
+                                               Foreground="{StaticResource MutedBrush}" Margin="0,0,0,8"/>
+                                    <StackPanel x:Name="DetailImagesList"/>
+                                </StackPanel>
+                            </StackPanel>
                         </ScrollViewer>
                     </Border>
 

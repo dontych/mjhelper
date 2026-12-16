@@ -38,6 +38,7 @@ public sealed class Article : INotifyPropertyChanged
     public string Title { get; init; } = "";
     public string Penalty { get; init; } = "—";
     public string Body { get; init; } = "";
+    public List<string> Images { get; init; } = new();
     public string SourceUrl { get; init; } = "";
     public string Origin { get; init; } = "seed";
     public int? MaxYears { get; init; }
