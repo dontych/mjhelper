@@ -118,6 +118,7 @@ public static class SettingsService
         public string Penalty { get; set; } = "";
         public string Body { get; set; } = "";
         public string SourceUrl { get; set; } = "";
+        public List<string> Images { get; set; } = new();
 
         public static CachedArticle FromArticle(Article a) => new()
         {
@@ -128,6 +129,7 @@ public static class SettingsService
             Penalty = a.Penalty,
             Body = a.Body,
             SourceUrl = a.SourceUrl,
+            Images = a.Images ?? new List<string>(),
         };
 
         public Article ToArticle() => new()
@@ -139,6 +141,7 @@ public static class SettingsService
             Penalty = Penalty,
             Body = Body,
             SourceUrl = SourceUrl,
+            Images = Images ?? new List<string>(),
             Origin = "forum",
         };
     }
