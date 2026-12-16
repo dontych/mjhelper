@@ -168,7 +168,9 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="TextBox">
                         <ScrollViewer x:Name="PART_ContentHost" Focusable="False" Background="Transparent"
-                                      VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                                      TextElement.Foreground="{TemplateBinding Foreground}"
+                                      TextElement.FontFamily="{TemplateBinding FontFamily}"
+                                      TextElement.FontSize="{TemplateBinding FontSize}"/>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
@@ -187,10 +189,11 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="TextBox">
-                        <Border Background="{TemplateBinding Background}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
-                            <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" Background="Transparent"
-                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
-                                          VerticalScrollBarVisibility="Auto"/>
+                        <Border Background="{TemplateBinding Background}" BorderBrush="{StaticResource BorderBrush}"
+                                BorderThickness="1" Padding="10,0">
+                            <ScrollViewer x:Name="PART_ContentHost" Focusable="False" Background="Transparent"
+                                          VerticalScrollBarVisibility="Auto"
+                                          TextElement.Foreground="{TemplateBinding Foreground}"/>
                         </Border>
                     </ControlTemplate>
                 </Setter.Value>

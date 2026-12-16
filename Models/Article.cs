@@ -145,10 +145,11 @@ public sealed class Article : INotifyPropertyChanged
             .Select(s => s.Replace("\n", " ").Trim().TrimEnd('.', ';'))
             .Where(s => s.Length >= 12);
 
+        var compareTitle = title.TrimEnd('…').Trim();
         foreach (var sentence in sentences)
         {
-            if (sentence.StartsWith(title, StringComparison.OrdinalIgnoreCase)) continue;
-            if (title.StartsWith(sentence, StringComparison.OrdinalIgnoreCase)) continue;
+            if (sentence.StartsWith(compareTitle, StringComparison.OrdinalIgnoreCase)) continue;
+            if (compareTitle.StartsWith(sentence, StringComparison.OrdinalIgnoreCase)) continue;
             return Cut(sentence, 110);
         }
 

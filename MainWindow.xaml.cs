@@ -578,6 +578,8 @@ public partial class MainWindow : Window
     private void OpenSettings()
     {
         _editSettings = _settings.Clone();
+        SettingsOverlay.Visibility = Visibility.Visible;
+
         ProgramPathText.Text = AppContext.BaseDirectory.TrimEnd('\\');
         DataPathText.Text = SettingsService.DataDir;
         AutoUpdateCheck.IsChecked = _editSettings.AutoUpdate;
@@ -585,7 +587,6 @@ public partial class MainWindow : Window
         LawyerNameBox.Text = _editSettings.LawyerName ?? "";
         SourcesBox.Text = string.Join(Environment.NewLine, _editSettings.Sources);
         UpdateHotkeyButtons();
-        SettingsOverlay.Visibility = Visibility.Visible;
     }
 
     private void CloseSettings_Click(object sender, RoutedEventArgs e) => CloseOverlays();
