@@ -17,12 +17,13 @@
     [{"Category","Code","Number","Title","Penalty","Body","SourceUrl","Images"?}, ...]
 """
 import json
+import hashlib
 import os
 import re
 import sys
 import time
 from html import unescape
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qs, unquote, urljoin, urlsplit
 
 import requests
 from bs4 import BeautifulSoup
@@ -55,6 +56,11 @@ MAX_THREADS = int(os.environ.get("MAX_THREADS", "40"))
 MAX_FORUMS = int(os.environ.get("MAX_FORUMS", "120"))
 MAX_FORUM_DEPTH = int(os.environ.get("MAX_FORUM_DEPTH", "0"))
 REQUEST_DELAY = float(os.environ.get("REQUEST_DELAY", "1.5"))
+IMAGE_DIR = os.environ.get("IMAGE_DIR", "images")
+IMAGE_BASE_URL = os.environ.get(
+    "IMAGE_BASE_URL", "https://raw.githubusercontent.com/dontych/mjhelper/main/images"
+).rstrip("/")
+MAX_IMAGE_BYTES = int(os.environ.get("MAX_IMAGE_BYTES", str(8 * 1024 * 1024)))
 
 NUMBER_LINE = re.compile(r"^(?:Статья\s+(\d+(?:\.\d+){0,2})|(\d+(?:\.\d+){1,2}))\.?\s*(.*)$")
 THREAD_URL_RE = re.compile(r"/threads/[^/]+\.\d+$")
@@ -130,6 +136,98 @@ def get(session: requests.Session, url: str) -> str:
 
 def is_thread_url(url: str) -> bool:
     return url.startswith(BASE) and "/threads/" in url
+
+
+IMAGE_EXTENSIONS = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/gif": ".gif",
+    "image/webp": ".webp",
+}
+_image_cache: dict[str, str | None] = {}
+
+
+def image_target(url: str) -> str:
+    """forum/proxy.php?image=... -> прямой адрес картинки."""
+    parts = urlsplit(url)
+    if parts.path.endswith("/proxy.php"):
+        query = parse_qs(parts.query)
+        target = query.get("image", [None])[0]
+        if target:
+            return unquote(target)
+    return url
+
+
+def download_image(session: requests.Session, url: str) -> tuple[bytes, str] | None:
+    target = image_target(url)
+    if target.startswith("//"):
+        target = "https:" + target
+    if not target.startswith("http"):
+        return None
+
+    for attempt in range(4):
+        _throttle()
+        try:
+            r = session.get(target, timeout=30)
+        except requests.RequestException:
+            time.sleep(2 * (attempt + 1))
+            continue
+        content_type = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if "text/html" in content_type:
+            if "slowAES" in r.text or "vddosw3data" in r.text:
+                if not solve_challenge(session, r.text):
+                    return None
+                continue
+            return None
+        if r.status_code == 429:
+            time.sleep(10 * (attempt + 1))
+            continue
+        if r.status_code >= 400:
+            return None
+        if len(r.content) > MAX_IMAGE_BYTES:
+            return None
+
+        ext = IMAGE_EXTENSIONS.get(content_type)
+        if not ext:
+            data = r.content
+            if data.startswith(b"\x89PNG\r\n\x1a\n"):
+                ext = ".png"
+            elif data.startswith(b"\xff\xd8\xff"):
+                ext = ".jpg"
+            elif data.startswith(b"GIF8"):
+                ext = ".gif"
+            elif data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+                ext = ".webp"
+        if not ext or not r.content:
+            return None
+        return r.content, ext
+    return None
+
+
+def localize_image(session: requests.Session, url: str) -> str | None:
+    """Скачивает картинку в images/ и возвращает публичный URL для приложения."""
+    if not url:
+        return None
+    key = image_target(url)
+    if key in _image_cache:
+        return _image_cache[key]
+
+    downloaded = download_image(session, url)
+    if not downloaded:
+        _image_cache[key] = None
+        return None
+    data, ext = downloaded
+    name = hashlib.sha1(key.encode("utf-8")).hexdigest()[:20] + ext
+    os.makedirs(IMAGE_DIR, exist_ok=True)
+    path = os.path.join(IMAGE_DIR, name)
+    if not os.path.exists(path):
+        with open(path, "wb") as f:
+            f.write(data)
+    result = f"{IMAGE_BASE_URL}/{name}"
+    _image_cache[key] = result
+    print(f"  изображение сохранено: {name}", file=sys.stderr)
+    return result
 
 
 def is_memphis_page(html: str) -> bool:
@@ -514,6 +612,23 @@ def main() -> int:
     if not articles:
         print("Не удалось получить ни одной статьи", file=sys.stderr)
         return 1
+
+    # Изображения сохраняем в репозиторий, чтобы приложение не зависело от форума.
+    localized = 0
+    for item in articles:
+        if not item.get("Images"):
+            continue
+        public_urls = []
+        for url in item["Images"]:
+            public = localize_image(session, url)
+            if public and public not in public_urls:
+                public_urls.append(public)
+        if public_urls:
+            item["Images"] = public_urls
+            localized += len(public_urls)
+        else:
+            item.pop("Images", None)
+    print(f"Локальных изображений: {localized}", file=sys.stderr)
 
     with open(OUTPUT_FILE, "w", encoding="utf-8") as f:
         json.dump(articles, f, ensure_ascii=False, indent=2)
