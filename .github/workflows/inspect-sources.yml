@@ -20,4 +20,4 @@ jobs:
         env:
           FORUM_COOKIE: ${{ secrets.FORUM_COOKIE }}
           LAW_SOURCES: ${{ secrets.LAW_SOURCES }}
-        run: python collector/find_memphis_forums.py
+        run: python collector/find_memphis2.py
